@@ -50,7 +50,8 @@ android {
     }
 
     defaultConfig {
-        applicationId = "io.github.nevesz.onehz"
+        // Own ID so it installs next to (or instead of) the Shizuku OneHZ without a signature clash.
+        applicationId = "io.github.nevesz.onehz.direct"
         minSdk = 31
         targetSdk = 37
         versionCode = appVersionCode
@@ -59,7 +60,7 @@ android {
     }
 
     buildFeatures {
-        aidl = true
+        aidl = false
         compose = true
         buildConfig = true
     }
@@ -142,8 +143,6 @@ dependencies {
     implementation(libs.androidx.compose.ui.tooling.preview)
     implementation(libs.androidx.compose.material3)
     implementation(libs.androidx.appcompat)
-    implementation(libs.shizuku.api)
-    implementation(libs.shizuku.provider)
     implementation(libs.kotlinx.coroutines.android)
     testImplementation(libs.junit)
     testImplementation(libs.json)

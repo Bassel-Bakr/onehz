@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <!-- Reviewed by the author. -->
-    <string name="app_name">OneHZ</string>
+    <string name="app_name">OneHZ Direct</string>
 
     <string name="tab_home">Início</string>
     <string name="tab_apps">Apps</string>
@@ -21,12 +21,12 @@
     <string name="no_control">Inativo</string>
 
     <string name="status_permission">Permissão necessária</string>
-    <string name="status_not_running">Shizuku parado</string>
-    <string name="status_unavailable">Serviço indisponível</string>
+    <string name="status_not_running">Não está em execução</string>
+    <string name="status_unavailable">Serviço de acessibilidade desativado</string>
     <string name="status_ok">OK</string>
     <string name="status_error">Bloqueado</string>
     <string name="reconnect">Reconectar</string>
-    <string name="allow_shizuku">Permitir Shizuku</string>
+    <string name="allow_shizuku">Abrir configurações de acessibilidade</string>
 
     <string name="master_switch">Ativar OneHZ</string>
     <string name="master_switch_desc_on">Controla a frequência da tela automaticamente enquanto você usa o aparelho.</string>
@@ -34,10 +34,10 @@
     <string name="master_off_hint">Ative o OneHZ para aplicar as frequências.</string>
     <string name="home_status_off">Desativado</string>
     <string name="home_section_profiles">Perfis</string>
-    <string name="home_shizuku_pending_title">O Shizuku precisa de atenção</string>
-    <string name="home_shizuku_pending_permission">Permita que o OneHZ use o Shizuku para controlar a tela.</string>
-    <string name="home_shizuku_pending_not_running">Abra o Shizuku e inicie o serviço.</string>
-    <string name="home_shizuku_pending_unavailable">O serviço do Shizuku não está disponível. Abra o app Shizuku e tente de novo.</string>
+    <string name="home_shizuku_pending_title">O OneHZ precisa de acesso</string>
+    <string name="home_shizuku_pending_permission">Conceda uma vez a permissão de configurações seguras pelo PC e abra o OneHZ de novo.</string>
+    <string name="home_shizuku_pending_not_running">Ative o serviço de acessibilidade do OneHZ.</string>
+    <string name="home_shizuku_pending_unavailable">Ative o serviço de acessibilidade do OneHZ. Ele só detecta toques e o app em uso; nunca lê a tela.</string>
     <string name="layer_aod">Always On Display</string>
     <string name="step_of">Etapa %1$d de %2$d</string>
 
@@ -212,8 +212,8 @@
     <string name="setup_title">Bem-vindo ao OneHZ</string>
     <string name="setup_intro">Aparelho e Shizuku são obrigatórios. As outras permissões são recomendadas.</string>
     <string name="setup_compat_title">Compatibilidade do aparelho</string>
-    <string name="setup_shizuku_title">Conexão com o Shizuku</string>
-    <string name="setup_shizuku_desc">Necessário para controlar a tela.</string>
+    <string name="setup_shizuku_title">Acesso à tela</string>
+    <string name="setup_shizuku_desc">Dois passos feitos uma única vez. Sem Shizuku, e depois você pode desativar as opções do desenvolvedor.</string>
     <string name="setup_permissions_desc">Ajudam o OneHZ a continuar ativo em segundo plano. Você pode mudar isso depois.</string>
     <string name="setup_required">Obrigatório</string>
     <string name="setup_recommended">Recomendado</string>
@@ -233,7 +233,7 @@
     <string name="setup_pending">Pendente</string>
 
     <string name="unsupported_title">Aparelho incompatível</string>
-    <string name="unsupported_body">O OneHZ só funciona em Samsung ou Xiaomi/Redmi/POCO com uma tela que exponha pelo menos duas taxas de atualização. Nada foi alterado.</string>
+    <string name="unsupported_body">Esta versão funciona em aparelhos Xiaomi/Redmi/POCO (HyperOS) com uma tela que ofereça pelo menos duas taxas de atualização. Samsung precisa do OneHZ original com Shizuku. Nada foi alterado.</string>
 
     <string name="notification_channel_name">Serviço do OneHZ</string>
     <string name="notification_channel_desc">Mantém o controle de frequência ativo sem wake locks.</string>
@@ -247,7 +247,7 @@
     <string name="copy_report">Copiar diagnóstico</string>
     <string name="update_info">Atualizar</string>
     <string name="report_copied">Diagnóstico copiado</string>
-    <string name="diag_shizuku">Serviço Shizuku</string>
+    <string name="diag_shizuku">Acesso</string>
     <string name="diag_ltpo">Tela multi-taxa</string>
     <string name="diag_tier">Etapa atual</string>
     <string name="diag_last_write">Última alteração</string>

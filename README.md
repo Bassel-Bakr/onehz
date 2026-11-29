@@ -1,3 +1,7 @@
+> **Fork: OneHZ Direct (no Shizuku).** This branch replaces the Shizuku UserService with a
+> one-time `WRITE_SECURE_SETTINGS` grant and an accessibility service, so Developer options can
+> stay off. HyperOS only. See [docs/NO_SHIZUKU.md](docs/NO_SHIZUKU.md).
+
 <p align="center">
   <img src="docs/assets/icon.png" width="96" height="96" alt="OneHZ icon">
 </p>

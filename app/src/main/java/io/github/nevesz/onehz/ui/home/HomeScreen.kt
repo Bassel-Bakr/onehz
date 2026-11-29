@@ -366,6 +366,10 @@ fun HomeScreen(
                                 Text(stringResource(R.string.reconnect))
                             }
                             if (shizuku == ShizukuState.PERMISSION_REQUIRED) {
+                                Button(onClick = { copyGrantCommand(context) }) {
+                                    Text(stringResource(R.string.setup_access_copy))
+                                }
+                            } else {
                                 Button(onClick = { ShizukuGateway.requestPermission() }) {
                                     Text(stringResource(R.string.allow_shizuku))
                                 }
@@ -438,40 +442,43 @@ fun HomeScreen(
                         }
                     }
                 )
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                SettingRow(
-                    icon = AppIcons.bedtime(),
-                    title = stringResource(R.string.sleep_title),
-                    subtitle = sleepRowSummary(context, state.enabled, state.sleepEnabled),
-                    onClick = onOpenSleep,
-                    trailing = {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Switch(
-                                checked = state.sleepEnabled,
-                                enabled = state.enabled,
-                                onCheckedChange = { on ->
-                                    if (!on) {
-                                        state = state.copy(sleepEnabled = false)
-                                        SleepPreferences.setEnabled(context, false)
-                                        DozeController.onPrefsChanged()
-                                    } else if (SleepPreferences.warningSeen(context)) {
-                                        state = state.copy(sleepEnabled = true)
-                                        SleepPreferences.setEnabled(context, true)
-                                        DozeController.onPrefsChanged()
-                                    } else {
-                                        showSleepConfirm = true
+                // Sleep (forced Doze) needs shell access; hidden in the no-Shizuku build.
+                if (SleepPreferences.SUPPORTED) {
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    SettingRow(
+                        icon = AppIcons.bedtime(),
+                        title = stringResource(R.string.sleep_title),
+                        subtitle = sleepRowSummary(context, state.enabled, state.sleepEnabled),
+                        onClick = onOpenSleep,
+                        trailing = {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Switch(
+                                    checked = state.sleepEnabled,
+                                    enabled = state.enabled,
+                                    onCheckedChange = { on ->
+                                        if (!on) {
+                                            state = state.copy(sleepEnabled = false)
+                                            SleepPreferences.setEnabled(context, false)
+                                            DozeController.onPrefsChanged()
+                                        } else if (SleepPreferences.warningSeen(context)) {
+                                            state = state.copy(sleepEnabled = true)
+                                            SleepPreferences.setEnabled(context, true)
+                                            DozeController.onPrefsChanged()
+                                        } else {
+                                            showSleepConfirm = true
+                                        }
                                     }
-                                }
-                            )
-                            Icon(
-                                AppIcons.chevronRight(),
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(18.dp)
-                            )
+                                )
+                                Icon(
+                                    AppIcons.chevronRight(),
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
                         }
-                    }
-                )
+                    )
+                }
             }
         }
 
@@ -912,4 +919,17 @@ private fun RateRing(hz: Int, max: Int) {
             )
         }
     }
+}
+
+/** Copies the one-time ADB grant so it can be pasted into a terminal on the PC. */
+internal fun copyGrantCommand(context: android.content.Context) {
+    val clipboard = context.getSystemService(android.content.ClipboardManager::class.java) ?: return
+    clipboard.setPrimaryClip(
+        android.content.ClipData.newPlainText("adb", ShizukuGateway.grantCommand())
+    )
+    android.widget.Toast.makeText(
+        context,
+        context.getString(R.string.setup_access_copied),
+        android.widget.Toast.LENGTH_SHORT
+    ).show()
 }

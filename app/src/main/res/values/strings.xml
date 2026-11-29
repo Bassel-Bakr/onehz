@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <!-- AI-generated strings; not reviewed by a native speaker. -->
-    <string name="app_name">OneHZ</string>
+    <string name="app_name">OneHZ Direct</string>
 
     <string name="tab_home">Home</string>
     <string name="tab_apps">Apps</string>
@@ -21,12 +21,12 @@
     <string name="no_control">Inactive</string>
 
     <string name="status_permission">Permission required</string>
-    <string name="status_not_running">Shizuku not running</string>
-    <string name="status_unavailable">Service unavailable</string>
+    <string name="status_not_running">Not running</string>
+    <string name="status_unavailable">Accessibility service off</string>
     <string name="status_ok">OK</string>
     <string name="status_error">Blocked</string>
     <string name="reconnect">Reconnect</string>
-    <string name="allow_shizuku">Allow Shizuku</string>
+    <string name="allow_shizuku">Open accessibility settings</string>
 
     <string name="master_switch">Enable OneHZ</string>
     <string name="master_switch_desc_on">Controls the screen refresh rate automatically while you use the device.</string>
@@ -34,10 +34,10 @@
     <string name="master_off_hint">Turn OneHZ on to apply frequencies.</string>
     <string name="home_status_off">Off</string>
     <string name="home_section_profiles">Profiles</string>
-    <string name="home_shizuku_pending_title">Shizuku needs attention</string>
-    <string name="home_shizuku_pending_permission">Allow OneHZ to use Shizuku so it can control the display.</string>
-    <string name="home_shizuku_pending_not_running">Open Shizuku and start its service.</string>
-    <string name="home_shizuku_pending_unavailable">The Shizuku service is unavailable. Open the Shizuku app and try again.</string>
+    <string name="home_shizuku_pending_title">OneHZ needs access</string>
+    <string name="home_shizuku_pending_permission">Grant the secure settings permission once from a PC, then open OneHZ again.</string>
+    <string name="home_shizuku_pending_not_running">Turn on the OneHZ accessibility service.</string>
+    <string name="home_shizuku_pending_unavailable">Turn on the OneHZ accessibility service. It only detects touches and the app in use; it never reads the screen.</string>
     <string name="layer_aod">Always On Display</string>
     <string name="step_of">Step %1$d of %2$d</string>
 
@@ -208,8 +208,8 @@
     <string name="setup_title">Welcome to OneHZ</string>
     <string name="setup_intro">Device and Shizuku are required. The other permissions are recommended.</string>
     <string name="setup_compat_title">Device compatibility</string>
-    <string name="setup_shizuku_title">Shizuku connection</string>
-    <string name="setup_shizuku_desc">Needed to control the display.</string>
+    <string name="setup_shizuku_title">Display access</string>
+    <string name="setup_shizuku_desc">Two one-time steps. No Shizuku, and Developer options can be turned off afterwards.</string>
     <string name="setup_permissions_desc">Helps OneHZ keep working in the background. You can change this later.</string>
     <string name="setup_required">Required</string>
     <string name="setup_recommended">Recommended</string>
@@ -229,7 +229,7 @@
     <string name="setup_pending">Pending</string>
 
     <string name="unsupported_title">Device not supported</string>
-    <string name="unsupported_body">OneHZ only works on Samsung or Xiaomi/Redmi/POCO devices with a display that exposes at least two refresh rates. Nothing was changed.</string>
+    <string name="unsupported_body">This build works on Xiaomi/Redmi/POCO (HyperOS) devices with a display that exposes at least two refresh rates. Samsung needs the original OneHZ with Shizuku. Nothing was changed.</string>
 
     <string name="notification_channel_name">OneHZ service</string>
     <string name="notification_channel_desc">Keeps refresh-rate control active without wake locks.</string>
@@ -243,7 +243,7 @@
     <string name="copy_report">Copy diagnostics</string>
     <string name="update_info">Refresh</string>
     <string name="report_copied">Diagnostics copied</string>
-    <string name="diag_shizuku">Shizuku service</string>
+    <string name="diag_shizuku">Access</string>
     <string name="diag_ltpo">Multi-rate display</string>
     <string name="diag_tier">Current step</string>
     <string name="diag_last_write">Last change</string>

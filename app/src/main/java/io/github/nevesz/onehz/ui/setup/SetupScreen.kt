@@ -31,15 +31,12 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
@@ -49,6 +46,8 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import io.github.nevesz.onehz.R
+import io.github.nevesz.onehz.access.LocalSettings
+import io.github.nevesz.onehz.access.MediaAccessService
 import io.github.nevesz.onehz.core.DisplayGate
 import io.github.nevesz.onehz.core.OneHzPreferences
 import io.github.nevesz.onehz.engine.OneHzEngine
@@ -60,13 +59,11 @@ import io.github.nevesz.onehz.ui.components.NotificationAccess
 import io.github.nevesz.onehz.ui.components.OneHzCard
 import io.github.nevesz.onehz.ui.components.StatusBadge
 import io.github.nevesz.onehz.ui.components.StatusTone
+import io.github.nevesz.onehz.ui.home.copyGrantCommand
 import io.github.nevesz.onehz.ui.icons.AppIcons
 import io.github.nevesz.onehz.ui.tile.TileRequest
 import io.github.nevesz.onehz.ui.tile.TileStatus
 import io.github.nevesz.onehz.ui.viewmodel.SetupViewModel
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -76,13 +73,10 @@ fun SetupScreen(
 ) {
     val vm: SetupViewModel = viewModel()
     val lifecycleOwner = LocalLifecycleOwner.current
-    val uriHandler = LocalUriHandler.current
-    val scope = rememberCoroutineScope()
     val shizuku by vm.shizuku.collectAsStateWithLifecycle()
     val gate = remember { DisplayGate.evaluate(context) }
 
     var refresh by remember { mutableIntStateOf(0) }
-    var dozeWhitelisted by remember { mutableStateOf(false) }
 
     fun completeSetup() {
         OneHzPreferences.setEnabled(context, true)
@@ -101,20 +95,19 @@ fun SetupScreen(
 
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_RESUME) refresh++
+            if (event == Lifecycle.Event.ON_RESUME) {
+                refresh++
+                ShizukuGateway.refresh()
+            }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
-    LaunchedEffect(refresh) {
-        dozeWhitelisted = withContext(Dispatchers.IO) {
-            ShizukuGateway.isDozeWhitelisted(context.packageName)
-        }
-    }
-
     val batteryExempt = BatteryOptimizationAccess.isExempt(context)
     val notifications = NotificationAccess.isEnabled(context)
+    val mediaAccess = MediaAccessService.isGranted(context)
+    val secureGranted = LocalSettings.hasPermission(context)
     val liveTileAdded by TileStatus.added.collectAsStateWithLifecycle()
     val storedTileAdded = remember(refresh) { OneHzPreferences.tileAdded(context) }
     val tileAdded = liveTileAdded ?: storedTileAdded
@@ -185,24 +178,73 @@ fun SetupScreen(
                         },
                         tone = if (shizuku == ShizukuState.READY) StatusTone.OK else StatusTone.WARN
                     ) {
-                        if (shizuku != ShizukuState.READY) {
-                            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                OutlinedButton(onClick = { ShizukuGateway.refresh() }) {
-                                    Text(stringResource(R.string.reconnect))
-                                }
-                                if (shizuku == ShizukuState.PERMISSION_REQUIRED) {
-                                    Button(onClick = { ShizukuGateway.requestPermission() }) {
-                                        Text(stringResource(R.string.allow_shizuku))
-                                    }
+                        // Step A: one-time ADB grant.
+                        Text(
+                            text = stringResource(R.string.setup_access_secure_title),
+                            style = MaterialTheme.typography.titleSmall
+                        )
+                        Text(
+                            text = stringResource(R.string.setup_access_secure_desc),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            text = ShizukuGateway.grantCommand(),
+                            style = MaterialTheme.typography.bodySmall.copy(
+                                fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace
+                            )
+                        )
+                        Spacer(Modifier.height(4.dp))
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            if (!secureGranted) {
+                                Button(onClick = { copyGrantCommand(context) }) {
+                                    Text(stringResource(R.string.setup_access_copy))
                                 }
                             }
+                            OutlinedButton(onClick = {
+                                refresh++
+                                ShizukuGateway.refresh()
+                            }) {
+                                Text(stringResource(R.string.reconnect))
+                            }
                         }
+                        Text(
+                            text = stringResource(
+                                if (secureGranted) R.string.setup_access_secure_done
+                                else R.string.setup_access_secure_xiaomi
+                            ),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+
+                        HorizontalDivider(Modifier.padding(vertical = 10.dp))
+
+                        // Step B: the accessibility service (touch + foreground app).
+                        Text(
+                            text = stringResource(R.string.setup_access_a11y_title),
+                            style = MaterialTheme.typography.titleSmall
+                        )
+                        Text(
+                            text = stringResource(R.string.setup_access_a11y_desc),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Spacer(Modifier.height(4.dp))
+                        if (shizuku != ShizukuState.READY) {
+                            Button(
+                                onClick = { ShizukuGateway.requestPermission() },
+                                enabled = secureGranted
+                            ) {
+                                Text(stringResource(R.string.allow_shizuku))
+                            }
+                        }
+                        Text(
+                            text = stringResource(R.string.setup_access_restricted_note),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
                         Spacer(Modifier.height(6.dp))
-                        TextButton(onClick = {
-                            uriHandler.openUri("https://github.com/neveSZ/onehz/blob/main/docs/INSTALL.md")
-                        }) {
-                            Text(stringResource(R.string.setup_shizuku_help))
-                        }
                         Text(
                             text = stringResource(R.string.setup_shizuku_reboot),
                             style = MaterialTheme.typography.bodySmall,
@@ -236,24 +278,13 @@ fun SetupScreen(
                     )
                     HorizontalDivider(Modifier.padding(vertical = 12.dp))
                     PermissionItem(
-                        icon = AppIcons.bedtime(),
-                        title = stringResource(R.string.setup_doze_title),
-                        description = stringResource(R.string.setup_doze_desc),
-                        granted = dozeWhitelisted,
-                        showAction = shizuku == ShizukuState.READY,
-                        actionLabel = stringResource(
-                            if (dozeWhitelisted) R.string.setup_doze_remove else R.string.setup_doze_button
-                        ),
-                        onAction = {
-                            scope.launch {
-                                val target = !dozeWhitelisted
-                                val ok = withContext(Dispatchers.IO) {
-                                    ShizukuGateway.setDozeWhitelisted(context.packageName, target)
-                                }
-                                if (ok) dozeWhitelisted = target
-                                refresh++
-                            }
-                        }
+                        icon = AppIcons.ondemandVideo(),
+                        title = stringResource(R.string.setup_media_title),
+                        description = stringResource(R.string.setup_media_desc),
+                        granted = mediaAccess,
+                        actionLabel = stringResource(R.string.setup_media_button),
+                        showAction = !mediaAccess,
+                        onAction = { MediaAccessService.openSettings(context) }
                     )
                     HorizontalDivider(Modifier.padding(vertical = 12.dp))
                     PermissionItem(
@@ -325,12 +356,6 @@ fun SetupScreen(
                 Spacer(Modifier.height(4.dp))
                 Text(
                     text = stringResource(R.string.setup_finish_note),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                Spacer(Modifier.height(4.dp))
-                Text(
-                    text = stringResource(R.string.setup_sleep_note),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )

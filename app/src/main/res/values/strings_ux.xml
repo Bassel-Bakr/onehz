@@ -82,7 +82,7 @@
 
     <!-- Setup clarifications. -->
     <string name="setup_shizuku_help">How to set up Shizuku</string>
-    <string name="setup_shizuku_reboot">Shizuku may need to be started again after a reboot.</string>
+    <string name="setup_shizuku_reboot">Both steps survive reboots. Once they are done, you can turn Developer options off.</string>
     <string name="setup_finish_note">OneHZ will start controlling the display now.</string>
     <string name="setup_sleep_note">Sleep is optional and can be enabled later on Home.</string>
 
@@ -100,4 +100,18 @@
     <string name="backup_error_unreadable">Could not read the file (or it is too large).</string>
     <string name="backup_import_sleep_not_included">This backup does not include Sleep settings; the current Sleep settings were kept.</string>
     <string name="backup_import_master_note">The master switch will follow the file.</string>
+    <string name="a11y_service_description">Lets OneHZ raise the refresh rate when you touch the screen and apply per-app profiles. It only receives touch-start, scroll and app-switch signals. It cannot read screen content, type, or tap for you.</string>
+    <string name="media_access_label">OneHZ video detection</string>
+    <string name="setup_access_secure_title">1 · Secure settings permission (once, from a PC)</string>
+    <string name="setup_access_secure_desc">Connect the phone with USB debugging on and run:</string>
+    <string name="setup_access_copy">Copy command</string>
+    <string name="setup_access_copied">Command copied</string>
+    <string name="setup_access_secure_done">Permission granted. It stays after reboots.</string>
+    <string name="setup_access_secure_xiaomi">On Xiaomi/POCO, also turn on “USB debugging (Security settings)” in Developer options first, or the grant is refused.</string>
+    <string name="setup_access_a11y_title">2 · OneHZ accessibility service</string>
+    <string name="setup_access_a11y_desc">Detects when a touch starts and which app is open. It never reads screen content.</string>
+    <string name="setup_access_restricted_note">If the switch is greyed out, open App info for OneHZ, tap ⋮ and choose “Allow restricted settings” first.</string>
+    <string name="setup_media_title">Video detection</string>
+    <string name="setup_media_desc">Notification access lets OneHZ see whether media is playing or paused, so video is never stuck at a low rate. OneHZ does not read your notifications.</string>
+    <string name="setup_media_button">Allow</string>
 </resources>

@@ -26,7 +26,7 @@ class BaselineProfileGenerator {
 
     @Test
     fun startup() = rule.collect(
-        packageName = "io.github.nevesz.onehz",
+        packageName = "io.github.nevesz.onehz.direct",
         includeInStartupProfile = true,
     ) {
         pressHome()

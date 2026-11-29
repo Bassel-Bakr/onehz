@@ -30,7 +30,16 @@ object SleepPreferences {
 
     private fun prefs(context: Context) = PreferencesStore.get(context)
 
-    fun enabled(context: Context) = prefs(context).getBoolean(KEY_ENABLED, false)
+    /**
+     * Forced Doze needs `cmd deviceidle`, which only shell can run. Without Shizuku the
+     * feature is unavailable, so it always reads as off (a stored "on" from the original
+     * app is ignored rather than retried on every screen-off).
+     */
+    const val SUPPORTED = false
+
+    fun enabled(context: Context): Boolean = SUPPORTED && storedEnabled(context)
+
+    private fun storedEnabled(context: Context) = prefs(context).getBoolean(KEY_ENABLED, false)
 
     fun setEnabled(context: Context, value: Boolean) =
         prefs(context).edit { putBoolean(KEY_ENABLED, value) }

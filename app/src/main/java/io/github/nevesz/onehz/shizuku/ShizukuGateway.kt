@@ -1,15 +1,14 @@
 package io.github.nevesz.onehz.shizuku
 
-import android.content.ComponentName
 import android.content.Context
-import android.content.ServiceConnection
-import android.content.pm.PackageManager
 import android.os.Handler
-import android.os.IBinder
 import android.os.Looper
-import android.os.SystemClock
-import io.github.nevesz.onehz.BuildConfig
-import io.github.nevesz.onehz.core.PipSignals
+import android.os.PowerManager
+import io.github.nevesz.onehz.access.ForegroundTracker
+import io.github.nevesz.onehz.access.LocalSettings
+import io.github.nevesz.onehz.access.LocalVideo
+import io.github.nevesz.onehz.access.OneHzAccessibilityService
+import io.github.nevesz.onehz.access.TouchTracker
 import io.github.nevesz.onehz.core.VideoConfig
 import io.github.nevesz.onehz.core.VideoSignals
 import io.github.nevesz.onehz.diagnostic.Diagnostics
@@ -17,166 +16,60 @@ import io.github.nevesz.onehz.diagnostic.InputMonitorState
 import io.github.nevesz.onehz.engine.OneHzEngine
 import java.util.concurrent.Executors
 import kotlinx.coroutines.flow.MutableStateFlow
-import rikka.shizuku.Shizuku
 
+/**
+ * What the engine needs to control the display.
+ *
+ * - PERMISSION_REQUIRED: WRITE_SECURE_SETTINGS has not been granted over ADB yet.
+ * - SERVICE_UNAVAILABLE: the permission is there, but the accessibility service is off.
+ * - READY: both are in place. Nothing else is needed, ever: no Shizuku, no ADB session and
+ *   no Developer options.
+ * - NOT_RUNNING: unused; kept so existing `when` branches stay exhaustive.
+ */
 enum class ShizukuState { NOT_RUNNING, PERMISSION_REQUIRED, READY, SERVICE_UNAVAILABLE }
 
 /**
- * Single entry point to Shizuku. The privileged UserService is the only place that performs
- * elevated operations; if Shizuku is lost the app fails closed.
+ * Single entry point for privileged operations, now fully in-process.
+ *
+ * The name and public API are kept from the Shizuku version so the engine, the arbiter and
+ * the UI did not have to change. Everything is backed by [LocalSettings] (one-time
+ * WRITE_SECURE_SETTINGS grant) and [OneHzAccessibilityService] (touch + foreground).
+ * Operations that need shell access (forced Doze, the Samsung System keys) fail closed.
  */
 object ShizukuGateway {
 
-    const val PERMISSION_REQUEST_CODE = 42_002
-    private const val TAG = "Shizuku"
-    private const val SERVICE_TAG = "onehz_privileged_service"
-    private const val PROCESS_SUFFIX = "onehz_core"
-    private const val API_REVISION = 15
-    private const val TOUCH_ACTION_DOWN = 0
-    private const val TOUCH_ACTION_UP = 1
-    private const val TOUCH_ACTION_STOPPED = 2
-    private const val REDISCOVERY_FIRST_MS = 5_000L
-    private const val REDISCOVERY_SECOND_MS = 15_000L
-    private const val REDISCOVERY_REST_MS = 30_000L
-    private const val BIND_COOLDOWN_MS = 5_000L
+    private const val TAG = "Access"
 
-    val state = MutableStateFlow(ShizukuState.NOT_RUNNING)
+    val state = MutableStateFlow(ShizukuState.PERMISSION_REQUIRED)
 
+    /** Non-null while READY. Callers only check it against null. */
     @Volatile
-    var service: IOneHzService? = null
+    var service: Any? = null
         private set
 
-    /** True while the privileged service is reporting task-stack changes. */
+    /** True while foreground changes are pushed from the accessibility service. */
     @Volatile
     var foregroundMonitorActive = false
         private set
 
     private val mainHandler = Handler(Looper.getMainLooper())
-    private val executor = Executors.newSingleThreadExecutor { r -> Thread(r, "OneHzShizuku").apply { isDaemon = true } }
+    private val executor =
+        Executors.newSingleThreadExecutor { r -> Thread(r, "OneHzAccess").apply { isDaemon = true } }
+
+    @Volatile
+    private var appContext: Context? = null
     private var initialized = false
     private var destroyed = false
-    private var binding = false
-    private var lastBindAttempt = 0L
-    private var rebindAttempt = 0
-    private var rebindPending = false
-    private val clientBinder = android.os.Binder()
-
-    /** Devices that passed [TouchDeviceSelector] and are being monitored. */
-    @Volatile
-    private var cachedDevices: List<TouchDevice> = emptyList()
-
-    /** Paths currently reporting at least one finger down; refreshed from Binder threads. */
-    private val downDevices: MutableSet<String> =
-        java.util.Collections.synchronizedSet(mutableSetOf<String>())
 
     @Volatile
     private var monitoringRequested = false
 
-    private var rediscoveryPending = false
-
-    @Volatile
-    private var rediscoveryAttempt = 0
+    private var initializedOnce = false
 
     private var onReady: (() -> Unit)? = null
     private var onUnavailable: (() -> Unit)? = null
 
-    private val touchCallback = object : ITouchCallback.Stub() {
-        override fun onTouch(devicePath: String?, action: Int, activePointers: Int) {
-            val path = devicePath ?: return
-            if (action == TOUCH_ACTION_STOPPED) {
-                // The remote getevent died (device removed/renamed). Re-discover instead of
-                // trusting the cached path forever.
-                if (monitoringRequested) {
-                    cachedDevices = emptyList()
-                    Diagnostics.log("touch", "monitor stopped ($path); rediscovering")
-                    scheduleRediscovery()
-                }
-                return
-            }
-            Diagnostics.lastTouchAt.value = timeNow()
-            val (wasTouching, touching) = synchronized(downDevices) {
-                val before = downDevices.isNotEmpty()
-                if (action == TOUCH_ACTION_DOWN) downDevices.add(path) else downDevices.remove(path)
-                before to downDevices.isNotEmpty()
-            }
-            if (touching != wasTouching) {
-                Diagnostics.log(
-                    "touch",
-                    if (touching) "DOWN ($path · $activePointers pointer(s))" else "UP ($path)"
-                )
-                OneHzEngine.onTouchState(touching)
-            }
-        }
-    }
-
-    private val foregroundCallback = object : IForegroundCallback.Stub() {
-        override fun onForegroundPackage(packageName: String?) {
-            if (packageName.isNullOrBlank()) return
-            OneHzEngine.setForegroundPackage(packageName)
-        }
-    }
-
-    private val userServiceArgs by lazy {
-        Shizuku.UserServiceArgs(
-            ComponentName(BuildConfig.APPLICATION_ID, OneHzUserService::class.java.name)
-        )
-            .tag(SERVICE_TAG)
-            .daemon(false)
-            .processNameSuffix(PROCESS_SUFFIX)
-            .debuggable(BuildConfig.DEBUG)
-            .version(BuildConfig.VERSION_CODE * 100 + API_REVISION)
-    }
-
-    private val connection = object : ServiceConnection {
-        override fun onServiceConnected(name: ComponentName?, binder: IBinder?) {
-            if (destroyed) {
-                runCatching { Shizuku.unbindUserService(userServiceArgs, this, true) }
-                return
-            }
-            service = IOneHzService.Stub.asInterface(binder)
-            foregroundMonitorActive = false
-            binding = false
-            rebindAttempt = 0
-            rebindPending = false
-            publishState(ShizukuState.READY)
-            executor.execute {
-                // Keeps the death recipient alive even when no touch monitor is running, so
-                // this UserService exits with the app instead of leaking a process.
-                runCatching { service?.registerClient(clientBinder) }
-                Diagnostics.log(
-                    TAG,
-                    "UserService connected (version ${BuildConfig.VERSION_CODE * 100 + API_REVISION})"
-                )
-                onReady?.invoke()
-                OneHzEngine.onServiceAvailable()
-            }
-        }
-
-        override fun onServiceDisconnected(name: ComponentName?) = lost("disconnected")
-        override fun onBindingDied(name: ComponentName?) = lost("binding died")
-        override fun onNullBinding(name: ComponentName?) = lost("null binding")
-    }
-
-    private val binderReceived = Shizuku.OnBinderReceivedListener {
-        Diagnostics.log(TAG, "binder received")
-        refresh()
-    }
-
-    private val binderDead = Shizuku.OnBinderDeadListener {
-        service = null
-        foregroundMonitorActive = false
-        publishState(ShizukuState.NOT_RUNNING)
-        Diagnostics.log(TAG, "binder died")
-        onUnavailable?.invoke()
-        scheduleRebind()
-    }
-
-    private val permissionResult = Shizuku.OnRequestPermissionResultListener { code, result ->
-        if (code != PERMISSION_REQUEST_CODE) return@OnRequestPermissionResultListener
-        val granted = result == PackageManager.PERMISSION_GRANTED
-        Diagnostics.log(TAG, "Shizuku permission: $granted")
-        if (granted) refresh() else publishState(ShizukuState.PERMISSION_REQUIRED)
-    }
+    private val ready = Any()
 
     fun init(
         context: Context,
@@ -185,330 +78,216 @@ object ShizukuGateway {
     ) {
         if (initialized) return
         initialized = true
+        appContext = context.applicationContext
+        LocalSettings.init(context)
         this.onReady = onReady
         this.onUnavailable = onUnavailable
-        context.applicationContext
-        runCatching {
-            Shizuku.addBinderReceivedListener(binderReceived)
-            Shizuku.addBinderDeadListener(binderDead)
-            Shizuku.addRequestPermissionResultListener(permissionResult)
-        }
         refresh()
     }
 
+    /** Re-evaluates the permission and the accessibility service. Cheap; no IPC besides PM. */
     fun refresh() {
-        executor.execute {
-            val running = runCatching { Shizuku.pingBinder() }.getOrDefault(false)
-            if (!running) {
-                service = null
-                foregroundMonitorActive = false
-                publishState(ShizukuState.NOT_RUNNING)
-                onUnavailable?.invoke()
-                scheduleRebind()
-                return@execute
-            }
-            val granted = runCatching {
-                Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED
-            }.getOrDefault(false)
-            if (!granted) {
-                publishState(ShizukuState.PERMISSION_REQUIRED)
-                return@execute
-            }
-            bind()
-        }
+        executor.execute { evaluate() }
     }
 
-    fun requestPermission() {
-        runCatching { Shizuku.requestPermission(PERMISSION_REQUEST_CODE) }
+    /** Called by [OneHzAccessibilityService] when it connects or goes away. */
+    fun onAccessChanged() {
+        refresh()
     }
-
-    /** One binder call per interaction; no polling. */
-    fun foregroundPackage(): String? =
-        runCatching { service?.foregroundPackage() }.getOrNull()?.takeIf { it.isNotBlank() }
-
-    /** Bypasses the UserService TTL cache for policy decisions. */
-    fun foregroundPackageFresh(): String? =
-        runCatching { service?.foregroundPackageFresh() }.getOrNull()?.takeIf { it.isNotBlank() }
-            ?: foregroundPackage()
 
     /**
-     * Asks the UserService to report task-stack changes. Returns false when the platform
-     * blocks the hidden listener; the engine then uses the touch probe.
+     * The UI's "fix it" button. The ADB grant cannot be requested from the phone, so this
+     * opens the accessibility page once the permission is in place.
      */
+    fun requestPermission() {
+        val ctx = appContext ?: return
+        OneHzAccessibilityService.openSettings(ctx)
+    }
+
+    private fun evaluate() {
+        val ctx = appContext ?: return
+        if (destroyed) return
+        val granted = LocalSettings.hasPermission(ctx)
+        val accessOn = OneHzAccessibilityService.connected
+        val next = when {
+            !granted -> ShizukuState.PERMISSION_REQUIRED
+            !accessOn -> ShizukuState.SERVICE_UNAVAILABLE
+            else -> ShizukuState.READY
+        }
+        val wasReady = service != null
+        if (next == ShizukuState.READY) {
+            service = ready
+            publishState(next)
+            if (!wasReady) {
+                Diagnostics.log(TAG, "ready (secure settings + accessibility)")
+                if (monitoringRequested) startTouch()
+                onReady?.invoke()
+                OneHzEngine.onServiceAvailable()
+            }
+        } else {
+            if (wasReady) {
+                TouchTracker.disable()
+                ForegroundTracker.setListener(null)
+                // Still "ready" for writes here: the engine's stop path restores the user's own
+                // refresh-rate cap. Only the accessibility service went away; the secure
+                // settings permission is still there, so leaving a low cap behind would strand
+                // the display at that rate.
+                onUnavailable?.invoke()
+            }
+            service = null
+            foregroundMonitorActive = false
+            publishState(next)
+            if (wasReady) {
+                Diagnostics.inputState.value = InputMonitorState.NO_SERVICE
+            } else if (!initializedOnce) {
+                onUnavailable?.invoke()
+            }
+        }
+        initializedOnce = true
+    }
+
+    // ------------------------------------------------------------------ foreground
+
+    fun foregroundPackage(): String? = ForegroundTracker.current
+
+    fun foregroundPackageFresh(): String? = ForegroundTracker.current
+
     fun startForegroundMonitoring(): Boolean {
-        val active = service ?: return false
-        val started = runCatching {
-            active.startForegroundMonitoring(foregroundCallback)
-        }.getOrDefault(false)
-        foregroundMonitorActive = started
-        Diagnostics.foregroundSource.value = if (started) "listener" else "probe"
-        Diagnostics.log(
-            TAG,
-            if (started) "foreground listener active" else "foreground listener unavailable"
-        )
-        return started
+        if (service == null) return false
+        ForegroundTracker.setListener { pkg -> OneHzEngine.setForegroundPackage(pkg) }
+        foregroundMonitorActive = true
+        Diagnostics.foregroundSource.value = "accessibility"
+        Diagnostics.log(TAG, "foreground listener active")
+        ForegroundTracker.current?.let { OneHzEngine.setForegroundPackage(it) }
+        return true
     }
 
     fun stopForegroundMonitoring() {
         if (!foregroundMonitorActive) return
         foregroundMonitorActive = false
-        runCatching { service?.stopForegroundMonitoring() }
+        ForegroundTracker.setListener(null)
         Diagnostics.foregroundSource.value = "off"
     }
 
-    fun setDozeWhitelisted(packageName: String, enabled: Boolean): Boolean =
-        runCatching { service?.setDozeWhitelist(packageName, enabled) == true }.getOrDefault(false)
+    // ------------------------------------------------------------------ Doze (shell-only)
 
-    fun isDozeWhitelisted(packageName: String): Boolean =
-        runCatching { service?.isDozeWhitelisted(packageName) == true }.getOrDefault(false)
+    fun setDozeWhitelisted(packageName: String, enabled: Boolean): Boolean = false
 
-    fun dozeWhitelist(): String =
-        runCatching { service?.dozeWhitelist() }.getOrNull().orEmpty()
+    /** The public battery-optimization exemption is the closest equivalent a normal app can read. */
+    fun isDozeWhitelisted(packageName: String): Boolean {
+        val ctx = appContext ?: return false
+        val power = ctx.getSystemService(Context.POWER_SERVICE) as? PowerManager ?: return false
+        return runCatching { power.isIgnoringBatteryOptimizations(packageName) }.getOrDefault(false)
+    }
 
-    fun forceIdle(deep: Boolean): Boolean =
-        runCatching { service?.forceIdle(deep) == true }.getOrDefault(false)
+    fun dozeWhitelist(): String = ""
 
-    fun unforceIdle(): Boolean =
-        runCatching { service?.unforceIdle() == true }.getOrDefault(false)
+    fun forceIdle(deep: Boolean): Boolean = false
 
-    fun idleState(): String =
-        runCatching { service?.idleState() }.getOrNull().orEmpty()
+    /** Nothing can be forced without shell access, so there is never anything to undo. */
+    fun unforceIdle(): Boolean = true
 
-    /** Package in a pinned/PiP task, or null when no PiP window exists. */
-    fun pipPackage(): String? = runCatching {
-        PipSignals.packageName(service?.pipPackage())
-    }.getOrNull()
+    fun idleState(): String = ""
+
+    /** PiP windows are not visible without window-content access. */
+    fun pipPackage(): String? = null
+
+    // ------------------------------------------------------------------ settings
 
     fun readSystemRate(key: String): String? =
-        runCatching { service?.readRefreshRateSetting(key) }.getOrNull()?.takeIf { it.isNotBlank() }
+        LocalSettings.readSystemRate(key).takeIf { it.isNotBlank() }
 
     fun writeSystemRate(key: String, value: Float): Boolean =
-        runCatching { service?.writeRefreshRateSetting(key, value.toString()) == true }.getOrDefault(false)
+        service != null && LocalSettings.writeSystemRate(key, value.toString())
 
     fun deleteSystemRate(key: String): Boolean =
-        runCatching { service?.deleteRefreshRateSetting(key) == true }.getOrDefault(false)
+        service != null && LocalSettings.deleteSystemRate(key)
 
     fun readSecureSetting(key: String): String? =
-        runCatching { service?.readSecureSetting(key) }.getOrNull()?.takeIf { it.isNotBlank() }
+        LocalSettings.readSecureSetting(key).takeIf { it.isNotBlank() }
 
     fun writeSecureSetting(key: String, value: String): Boolean =
-        runCatching { service?.writeSecureSetting(key, value) == true }.getOrDefault(false)
+        service != null && LocalSettings.writeSecureSetting(key, value)
 
     fun deleteSecureSetting(key: String): Boolean =
-        runCatching { service?.deleteSecureSetting(key) == true }.getOrDefault(false)
+        service != null && LocalSettings.deleteSecureSetting(key)
 
     fun writeMode(key: String, mode: Int): Boolean =
-        runCatching { service?.writeSecureMode(key, mode) == true }.getOrDefault(false)
+        service != null && LocalSettings.writeSecureMode(key, mode)
 
-    fun readGlobalString(key: String): String =
-        runCatching { service?.readGlobalString(key) }.getOrNull().orEmpty()
+    fun readGlobalString(key: String): String = LocalSettings.readGlobalString(key)
 
     fun writeGlobalString(key: String, value: String): Boolean =
-        runCatching { service?.writeGlobalString(key, value) == true }.getOrDefault(false)
+        service != null && LocalSettings.writeGlobalString(key, value)
 
-    fun readMode(key: String): Int =
-        runCatching { service?.readSecureMode(key) }.getOrNull() ?: -1
+    fun readMode(key: String): Int = LocalSettings.readSecureMode(key)
 
     fun verifySettings(): String =
-        runCatching { service?.verifySettings() }.getOrNull() ?: "service unavailable"
+        if (appContext == null) "service unavailable" else LocalSettings.describe()
 
-    fun serviceStats(): String =
-        runCatching { service?.serviceStats() }.getOrNull() ?: "—"
+    fun serviceStats(): String {
+        val ctx = appContext
+        val media = if (ctx != null && LocalVideo.hasSessionAccess(ctx)) "on" else "off"
+        return "writes=${LocalSettings.writeCount()} · " +
+            "accessibility=${if (OneHzAccessibilityService.connected) "on" else "off"} · " +
+            "touch=${if (TouchTracker.enabled) "on" else "off"} · " +
+            "foreground=${if (foregroundMonitorActive) "listener" else "off"} · media=$media"
+    }
 
-    /** One binder call that resolves the foreground and applies the user's video rules. */
     fun videoPlayback(config: VideoConfig = VideoConfig.DEFAULT): VideoSignals.Verdict {
-        // A service kept alive from a previous app version does not know the new call;
-        // falling back to the default rules keeps video mode working during the upgrade.
-        val configured = runCatching {
-            service?.videoPlaybackWithConfig(config.encode())
-        }.getOrNull()
-        if (configured != null) return VideoSignals.Verdict.decode(configured)
-        return VideoSignals.Verdict.decode(runCatching { service?.videoPlayback() }.getOrNull())
+        val ctx = appContext ?: return VideoSignals.Verdict(VideoSignals.Source.UNKNOWN, null, null)
+        if (service == null) return VideoSignals.Verdict(VideoSignals.Source.UNKNOWN, null, null)
+        return runCatching { LocalVideo.verdict(ctx, config, ForegroundTracker.current) }
+            .getOrElse { VideoSignals.Verdict(VideoSignals.Source.UNKNOWN, null, it.message) }
     }
 
     fun writeAodBrightness(value: Int): Boolean =
-        runCatching { service?.writeAodBrightness(value) == true }.getOrDefault(false)
+        service != null && LocalSettings.writeAodBrightness(value)
 
-    fun clearAodBrightness(): Boolean =
-        runCatching { service?.clearAodBrightness() == true }.getOrDefault(false)
+    fun clearAodBrightness(): Boolean = service != null && LocalSettings.clearAodBrightness()
 
-    fun readAodBrightness(): Int =
-        runCatching { service?.readAodBrightness() }.getOrNull() ?: -1
+    fun readAodBrightness(): Int = LocalSettings.readAodBrightness()
 
-    /** Stops every raw input monitor so the device can idle during AOD. */
+    // ------------------------------------------------------------------ touch
+
     fun stopTouchMonitoring() {
         monitoringRequested = false
-        synchronized(downDevices) { downDevices.clear() }
-        executor.execute {
-            runCatching { service?.stopTouchMonitoring() }
-            Diagnostics.inputState.value = InputMonitorState.STOPPED
-            Diagnostics.log(TAG, "touch monitor stopped")
-        }
+        TouchTracker.disable()
+        Diagnostics.inputState.value = InputMonitorState.STOPPED
+        Diagnostics.log(TAG, "touch monitor stopped")
     }
 
-    /** Drops the cached device list and re-runs discovery + monitoring. */
     fun restartInputMonitoring() {
         monitoringRequested = true
-        executor.execute {
-            cachedDevices = emptyList()
-            synchronized(downDevices) { downDevices.clear() }
-            rediscoveryAttempt = 0
-            val s = service ?: run {
-                Diagnostics.inputState.value = InputMonitorState.NO_SERVICE
-                return@execute
-            }
-            runCatching { s.stopTouchMonitoring() }
-            startInputMonitoring()
-        }
+        TouchTracker.disable()
+        mainHandler.post { startTouch() }
     }
 
-    /** Starts monitoring only; safe to call on every resume (the service ignores duplicates). */
     fun ensureInputMonitoring() {
         monitoringRequested = true
-        executor.execute { startInputMonitoring() }
+        mainHandler.post { startTouch() }
     }
 
-    private fun bind() {
-        val now = SystemClock.elapsedRealtime()
-        if (destroyed || binding || service != null || now - lastBindAttempt < BIND_COOLDOWN_MS) return
-        lastBindAttempt = now
-        binding = true
-        publishState(ShizukuState.SERVICE_UNAVAILABLE)
-        runCatching { Shizuku.bindUserService(userServiceArgs, connection) }
-            .onFailure {
-                binding = false
-                Diagnostics.log(TAG, "bind falhou: ${it.message}")
-                scheduleRebind()
-            }
-    }
-
-    private fun lost(reason: String) {
-        service = null
-        foregroundMonitorActive = false
-        binding = false
-        publishState(ShizukuState.SERVICE_UNAVAILABLE)
-        Diagnostics.log(TAG, "UserService $reason")
-        onUnavailable?.invoke()
-        scheduleRebind()
-    }
-
-    private fun scheduleRebind() {
-        if (destroyed || rebindPending) return
-        rebindPending = true
-        val delay = when (rebindAttempt) {
-            0 -> 5_000L
-            1 -> 15_000L
-            2 -> 30_000L
-            else -> 60_000L
-        }
-        rebindAttempt++
-        mainHandler.postDelayed({
-            rebindPending = false
-            refresh()
-        }, delay)
-    }
-
-    private fun startInputMonitoring() {
-        val s = service ?: run {
+    private fun startTouch() {
+        if (!monitoringRequested) return
+        if (service == null || !OneHzAccessibilityService.connected) {
             Diagnostics.inputState.value = InputMonitorState.NO_SERVICE
             return
         }
-
-        // Reuse the accepted devices; getevent -lp only runs again after a failure or reset.
-        if (cachedDevices.isNotEmpty() && startMonitoring(s, cachedDevices)) return
-        cachedDevices = emptyList()
-
-        val listing = runCatching { s.listInputDevices() }.getOrElse {
-            Diagnostics.inputState.value = InputMonitorState.LIST_FAILED
-            Diagnostics.log(TAG, "listInputDevices failed: ${it.message}")
-            scheduleRediscovery()
-            return
-        }.orEmpty()
-
-        if (listing.isBlank()) {
-            Diagnostics.inputState.value = InputMonitorState.EMPTY_LIST
-            Diagnostics.log(TAG, "empty device list")
-            scheduleRediscovery()
-            return
-        }
-
-        // Optional enrichment: displayId per device. Discovery still works without it.
-        val dump = runCatching { s.dumpInputState() }.getOrDefault("")
-        val displayByName = TouchDeviceSelector.parseDisplayIds(dump)
-
-        val candidates = TouchDeviceSelector.parse(listing, displayByName)
-        Diagnostics.log(TAG, "candidates: " + TouchDeviceSelector.describe(candidates))
-        Diagnostics.inputCandidates.value = candidates.map { candidate ->
-            "${if (candidate.accepted) "OK" else "REJ"} ${candidate.device.path} · " +
-                "${candidate.device.name} · ${candidate.reason}"
-        }
-
-        val selected = candidates.filter { it.accepted }.map { it.device }
-        if (selected.isEmpty()) {
-            Diagnostics.inputState.value = InputMonitorState.NO_TOUCHSCREEN
-            Diagnostics.log(TAG, "no touchscreen accepted; fail-closed")
-            scheduleRediscovery()
-            return
-        }
-
-        cachedDevices = selected
-        startMonitoring(s, selected)
+        if (TouchTracker.enabled) return
+        TouchTracker.enable { touching -> OneHzEngine.onTouchState(touching) }
+        Diagnostics.inputState.value = InputMonitorState.ACTIVE
+        Diagnostics.log(TAG, "touch monitor active (accessibility overlay)")
     }
-
-    private fun startMonitoring(s: IOneHzService, devices: List<TouchDevice>): Boolean =
-        runCatching {
-            s.startTouchMonitoring(devices.map { it.path }.toTypedArray(), touchCallback)
-        }
-            .onSuccess {
-                Diagnostics.inputDevice.value = devices.joinToString("\n") { it.label }
-                Diagnostics.inputState.value = InputMonitorState.ACTIVE
-                rediscoveryAttempt = 0
-                Diagnostics.log(
-                    TAG,
-                    "monitoring " + devices.joinToString { "${it.path} (${it.name})" }
-                )
-            }
-            .onFailure {
-                Diagnostics.inputState.value = InputMonitorState.START_FAILED
-                Diagnostics.log(TAG, "startTouchMonitoring failed: ${it.message}")
-                scheduleRediscovery()
-            }
-            .isSuccess
-
-    /**
-     * Discovery failed or returned nothing: retry with backoff while monitoring is still
-     * wanted. A screen-off stop clears [monitoringRequested], so retries never keep the device
-     * awake during AOD.
-     */
-    private fun scheduleRediscovery() {
-        synchronized(this) {
-            if (destroyed || rediscoveryPending || !monitoringRequested) return
-            rediscoveryPending = true
-        }
-        val delay = when (rediscoveryAttempt) {
-            0 -> REDISCOVERY_FIRST_MS
-            1 -> REDISCOVERY_SECOND_MS
-            else -> REDISCOVERY_REST_MS
-        }
-        rediscoveryAttempt++
-        mainHandler.postDelayed({
-            synchronized(this) { rediscoveryPending = false }
-            if (!destroyed && monitoringRequested) executor.execute { startInputMonitoring() }
-        }, delay)
-    }
-
-    private fun timeNow(): String =
-        java.text.SimpleDateFormat("HH:mm:ss.SSS", java.util.Locale.getDefault())
-            .format(java.util.Date())
 
     private fun publishState(newState: ShizukuState) {
         if (state.value != newState) {
             state.value = newState
             Diagnostics.shizukuState.value = when (newState) {
-                ShizukuState.NOT_RUNNING -> "Shizuku not running"
-                ShizukuState.PERMISSION_REQUIRED -> "Shizuku permission required"
+                ShizukuState.NOT_RUNNING -> "Not running"
+                ShizukuState.PERMISSION_REQUIRED -> "WRITE_SECURE_SETTINGS not granted"
                 ShizukuState.READY -> "Ready"
-                ShizukuState.SERVICE_UNAVAILABLE -> "Privileged service unavailable"
+                ShizukuState.SERVICE_UNAVAILABLE -> "Accessibility service off"
             }
             Diagnostics.log(TAG, "state=${newState.name}")
         }
@@ -518,15 +297,10 @@ object ShizukuGateway {
         destroyed = true
         monitoringRequested = false
         stopForegroundMonitoring()
-        synchronized(downDevices) { downDevices.clear() }
-        cachedDevices = emptyList()
-        service?.let { runCatching { it.destroy() } }
-        runCatching { Shizuku.unbindUserService(userServiceArgs, connection, true) }
-        runCatching {
-            Shizuku.removeBinderReceivedListener(binderReceived)
-            Shizuku.removeBinderDeadListener(binderDead)
-            Shizuku.removeRequestPermissionResultListener(permissionResult)
-        }
+        TouchTracker.disable()
         service = null
     }
+
+    /** Copies the one-time ADB grant command; the UI shows it next to the permission row. */
+    fun grantCommand(): String = LocalSettings.GRANT_COMMAND
 }

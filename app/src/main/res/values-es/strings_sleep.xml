@@ -6,7 +6,7 @@
     <string name="sleep_state_charging">Doze en pausa: cargando</string>
     <string name="sleep_state_music">Doze en pausa: música reproduciéndose</string>
     <string name="sleep_state_outside_window">Fuera del horario permitido</string>
-    <string name="sleep_state_waiting_service">Esperando a Shizuku</string>
+    <string name="sleep_state_waiting_service">No disponible sin Shizuku</string>
     <string name="sleep_state_failed">El dispositivo no entró en Doze</string>
     <string name="sleep_requires_master">Activa OneHZ primero.</string>
     <string name="sleep_delay_warning">Las notificaciones y las llamadas por internet de apps como WhatsApp y Telegram pueden retrasarse. Las llamadas normales y las alarmas siguen funcionando.</string>

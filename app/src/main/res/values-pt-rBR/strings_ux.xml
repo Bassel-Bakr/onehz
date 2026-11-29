@@ -82,7 +82,7 @@
 
     <!-- Configuração inicial: esclarecimentos. -->
     <string name="setup_shizuku_help">Como configurar o Shizuku</string>
-    <string name="setup_shizuku_reboot">O Shizuku pode precisar ser iniciado de novo após reiniciar o aparelho.</string>
+    <string name="setup_shizuku_reboot">Os dois passos continuam após reiniciar. Depois de concluídos, você pode desativar as opções do desenvolvedor.</string>
     <string name="setup_finish_note">O OneHZ vai começar a controlar a tela agora.</string>
     <string name="setup_sleep_note">O Sono é opcional e pode ser ativado depois na tela inicial.</string>
 
@@ -100,4 +100,18 @@
     <string name="backup_error_unreadable">Não foi possível ler o arquivo (ou ele é grande demais).</string>
     <string name="backup_import_sleep_not_included">Este backup não inclui o Sono; as configurações atuais foram mantidas.</string>
     <string name="backup_import_master_note">O switch mestre seguirá o arquivo.</string>
+    <string name="a11y_service_description">Permite que o OneHZ aumente a taxa de atualização quando você toca na tela e aplique perfis por app. Ele só recebe sinais de início de toque, rolagem e troca de app. Não pode ler o conteúdo da tela, digitar nem tocar por você.</string>
+    <string name="media_access_label">Detecção de vídeo do OneHZ</string>
+    <string name="setup_access_secure_title">1 · Permissão de configurações seguras (uma vez, pelo PC)</string>
+    <string name="setup_access_secure_desc">Conecte o celular com a depuração USB ativada e execute:</string>
+    <string name="setup_access_copy">Copiar comando</string>
+    <string name="setup_access_copied">Comando copiado</string>
+    <string name="setup_access_secure_done">Permissão concedida. Ela continua após reiniciar.</string>
+    <string name="setup_access_secure_xiaomi">Em Xiaomi/POCO, ative antes também “Depuração USB (configurações de segurança)” nas opções do desenvolvedor, ou a permissão é recusada.</string>
+    <string name="setup_access_a11y_title">2 · Serviço de acessibilidade do OneHZ</string>
+    <string name="setup_access_a11y_desc">Detecta quando um toque começa e qual app está aberto. Nunca lê o conteúdo da tela.</string>
+    <string name="setup_access_restricted_note">Se a chave estiver cinza, abra Informações do app do OneHZ, toque em ⋮ e escolha “Permitir configurações restritas”.</string>
+    <string name="setup_media_title">Detecção de vídeo</string>
+    <string name="setup_media_desc">O acesso a notificações permite ao OneHZ saber se há mídia tocando ou pausada, para o vídeo nunca ficar preso em uma taxa baixa. O OneHZ não lê suas notificações.</string>
+    <string name="setup_media_button">Permitir</string>
 </resources>

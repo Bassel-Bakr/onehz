@@ -76,15 +76,18 @@ object DisplayProfileResolver {
         }
     }
 
+    /**
+     * No-Shizuku build: Samsung's route writes non-public System keys (peak/min), which
+     * Android only allows from shell, system or privileged apps. A one-time
+     * WRITE_SECURE_SETTINGS grant does not cover them, so Samsung is refused up front instead
+     * of failing on every write.
+     */
+    @Suppress("UNUSED_PARAMETER")
     private fun samsungProfile(context: Context): DisplayProfile =
-        if (readSecureInt(context, SAMSUNG_MODE_KEY) != null) {
-            DisplayProfile(DisplayVendor.SAMSUNG)
-        } else {
-            DisplayProfile(
-                vendor = DisplayVendor.UNSUPPORTED,
-                unsupportedReason = "Samsung route not found ($SAMSUNG_MODE_KEY)"
-            )
-        }
+        DisplayProfile(
+            vendor = DisplayVendor.UNSUPPORTED,
+            unsupportedReason = "Samsung needs Shizuku (System keys); this build supports HyperOS only"
+        )
 
     private fun xiaomiProfile(context: Context): DisplayProfile {
         val major = detectHyperOsMajor()
